@@ -24,3 +24,12 @@
   .expense-history article,.expense-bar { break-inside:avoid }
   .expense-bar i { print-color-adjust:exact }
 }
+.expense-dues { margin-top:16px }
+.expense-plan { grid-column:1/-1; min-width:0; font-size:13px; line-height:1.6 }
+.expense-plan summary { cursor:pointer; color:#82baff }
+.expense-plan ol { padding-left:26px; margin-bottom:0 }
+.expense-plan strong { float:right }
+.expenses .modal .checkbox-line,.modal .expense-plan { margin-bottom:16px }
+@media print {
+  .expense-plan::details-content { content-visibility:visible }
+}
