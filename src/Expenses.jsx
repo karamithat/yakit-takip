@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
 import { fmtDate, localToday, money, num } from './data';
-import { categories, csv, parseCents, report } from './expenses';
+import { categories, csv, installments, parseCents, report } from './expenses';
 import './expenses.css';
 
 const emptyFilters = {start:'', end:'', category:'', search:''};
@@ -28,12 +28,32 @@ function Category({all, ...props}) {
   </select></label>;
 }
 
+function Plan({record}) {
+  const payments = installments(record);
+  if (!payments.length) return null;
+  const first = payments[0], last = payments.at(-1);
+  return <details className="expense-plan">
+    <summary>{payments.length} taksit · {price(first.cents)}
+      {last.cents !== first.cents && ' / ' + price(last.cents)} · İlk ödeme {fmtDate(first.date)}</summary>
+    <ol>{payments.map(p=><li key={p.date}>{fmtDate(p.date)} <strong>{price(p.cents)}</strong></li>)}</ol>
+  </details>;
+}
+
 function Editor({modal, saving, onSave, onClose}) {
   const [error, setError] = useState('');
+  const [date,setDate] = useState(modal.date || localToday());
+  const [amount,setAmount] = useState(modal.cents == null ? '' : String(modal.cents/100).replace('.',','));
+  const [split,setSplit] = useState(modal.parts > 1);
+  const [count,setCount] = useState(modal.parts > 1 ? String(modal.parts) : '3');
+  const [due,setDue] = useState(modal.firstDue || '');
+  const parts = split ? Number(count) : 1;
+  const firstDue = split ? due || date : null;
+  const cents = parseCents(amount);
   async function submit(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const cents = parseCents(fields.get('amount'));
+    if (split && !(cents >= parts)) return setError('Her taksit en az 1 kuruş olacak şekilde toplam tutarı gir.');
+    if (split && firstDue < date) return setError('İlk taksit işlem tarihinden önce olamaz.');
     const note = fields.get('note').trim();
     if (Number.isNaN(cents)) return setError('Geçerli bir tutar gir. Örnek 2.450,50');
     if (cents === null && !note) return setError('Tutar veya not gir.');
@@ -41,7 +61,7 @@ function Editor({modal, saving, onSave, onClose}) {
     setError('');
     try {
       await onSave({kind:'expense', category:fields.get('category'), date:fields.get('date'),
-        cents, note, odometer:km ? Number(km) : null});
+        cents, parts, firstDue, note, odometer:km ? Number(km) : null});
     } catch {
       setError('Kayıt kaydedilemedi. Bağlantını kontrol edip tekrar dene.');
     }
@@ -53,13 +73,24 @@ function Editor({modal, saving, onSave, onClose}) {
         <button type="button" className="icon-btn" aria-label="Kapat" disabled={saving} onClick={onClose}><X/></button>
       </div>
       <div className="form-grid">
-        <DateField label="Tarih" name="date" required defaultValue={modal.date || localToday()}/>
+        <DateField label="Tarih" name="date" required value={date} onChange={e=>setDate(e.target.value)}/>
         <Category name="category" defaultValue={modal.category}/>
-        <label>Tutar (TL)<input name="amount" inputMode="decimal" placeholder="Örn. 2.450,50"
-          defaultValue={modal.cents == null ? '' : String(modal.cents/100).replace('.',',')}/></label>
+        <label>Toplam tutar (TL)<input name="amount" inputMode="decimal" placeholder="Örn. 2.450,50"
+          value={amount} onChange={e=>setAmount(e.target.value)}/></label>
         <label>Kilometre (isteğe bağlı)<input type="number" min="0" max="9999999" inputMode="numeric"
           name="km" defaultValue={modal.odometer ?? ''} placeholder="Örn. 26000"/></label>
       </div>
+      <label className="checkbox-line"><input type="checkbox" checked={split}
+        onChange={e=>setSplit(e.target.checked)}/>Taksitli ödeme</label>
+      {split && <>
+        <div className="form-grid">
+          <label>Taksit sayısı<input name="parts" type="number" inputMode="numeric" min="2" max="120"
+            required value={count} onChange={e=>setCount(e.target.value)}/></label>
+          <DateField label="İlk taksit tarihi" name="firstDue" required min={date} value={firstDue}
+            onChange={e=>setDue(e.target.value)}/>
+        </div>
+        <Plan record={{parts, firstDue, cents}}/>
+      </>}
       <label>Not<textarea name="note" rows="4" maxLength={2000} defaultValue={modal.note}
         placeholder="Örn. Akü değişti, 2 yıl garantili. Sadece not için tutarı boş bırak."/></label>
       {error && <p role="alert" className="error">{error}</p>}
@@ -86,7 +117,7 @@ function Breakdown({title, items, monthly}) {
 export default function Expenses({rows, carName, onEdit, onDelete, ...editor}) {
   const [filters, setFilters] = useState(emptyFilters);
   const field = name => ({value:filters[name], onChange:e=>setFilters({...filters,[name]:e.target.value})});
-  const {records, groups, months, total, count} = report(rows, filters);
+  const {records, groups, months, dues, total, count} = report(rows, filters);
   const invalid = filters.end && filters.start > filters.end;
   return <div className="expenses">
     <div className="page-intro">
@@ -114,7 +145,11 @@ export default function Expenses({rows, carName, onEdit, onDelete, ...editor}) {
       </section>
       {count > 0 && <div className="expense-grid">
         <Breakdown title="Kategoriye göre gider" items={groups}/>
-        <Breakdown title="Aylık gider" items={months} monthly/>
+        <Breakdown title="İşlem tarihine göre aylık gider" items={months} monthly/>
+      </div>}
+      {dues.length > 0 && <div className="expense-dues">
+        <Breakdown title="Aylık taksit planı" items={dues} monthly/>
+        <small>Seçilen işlemlerin tüm vadeleri gösterilir. Taksitler toplam gidere tekrar eklenmez.</small>
       </div>}
       <section className="panel expense-history">
         <h3>İşlem geçmişi</h3>
@@ -126,6 +161,7 @@ export default function Expenses({rows, carName, onEdit, onDelete, ...editor}) {
             <button className="icon-btn" aria-label="Düzenle" onClick={()=>onEdit(r)}><Pencil size={17}/></button>
             <button className="icon-btn" aria-label="Sil" onClick={()=>onDelete(r)}><Trash2 size={17}/></button>
           </div>
+          <Plan record={r}/>
           {r.note && <p>{r.note}</p>}
         </article>)}
       </section>
